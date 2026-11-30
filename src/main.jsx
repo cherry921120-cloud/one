@@ -109,10 +109,13 @@ function App() {
   }
   function applyText(text = active.labelText, id = active.id, batch = active) {
     const suggestion = parseLabel(text, batch.labelMode);
-    const patch = Object.fromEntries(Object.entries(suggestion).filter(([key]) => !batch[key]));
-    update({ labelText: text, ...patch }, id);
-    const n = Object.keys(patch).length;
-    notify(n ? `已帶入${n}個空白欄位，請核對品系與日期。` : '已保留標籤文字。請在下方補充資料，既有欄位不會被覆寫。');
+    setBatches(all => all.map(current => {
+      if (current.id !== id) return current;
+      const patch = Object.fromEntries(Object.entries(suggestion).filter(([key]) => !current[key]));
+      const labelText = current.labelText && current.labelText !== batch.labelText ? current.labelText : text;
+      return { ...current, labelText, ...patch };
+    }));
+    notify('標籤文字已整理，既有資料保持不變。請核對品系與日期。');
   }
   async function recognize() {
     if (!active.photoFile || ocrBusy) return;

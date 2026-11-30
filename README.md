@@ -33,6 +33,6 @@ npm run build
 npm run preview
 ```
 
-GitHub Pages 使用 `.github/workflows/pages.yml`，推送到 `main` 後測試、建置、部署。所有資產使用相對路徑，支援 `/one/` 子路徑。
+GitHub Pages 使用 `.github/workflows/pages.yml`。首次發布前，儲存庫擁有者需在 **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions**；只新增工作流程不會自動啟用 Pages。完成設定後，在 Actions 重新執行工作流程即可部署。之後推送到 `main` 會自動測試、建置、部署。所有資產使用相對路徑，支援 `/one/` 子路徑。
 
 OCR 資產首次已備妥。升級 tesseract.js 後可用 `npm run prepare-assets` 更新工作執行緒與 WASM。語言資料來源為 Tesseract tessdata，遵循 Apache-2.0。Noto Serif CJK TC 字型依 SIL Open Font License 提供，授權文件位於 `public/fonts/OFL.txt`。原始表格由使用者提供。
