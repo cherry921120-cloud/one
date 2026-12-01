@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, degrees } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { displayDate, moveDate, recordsFor, validateBatches, validDate } from './model.js';
 
@@ -27,6 +27,7 @@ function wrap(text, font, size, width) {
 function textBox(page, font, text, x, top, width, height, size = 10, options = {}) {
   if (text === '' || text == null) return;
   const value = String(text).replace(/[\u0000-\u0008\u000b-\u001f]/g, '');
+  if (font.latinFont && /^[\x20-\x7e\n]*$/.test(value)) font = font.latinFont;
   let fontSize = size, lines = wrap(value, font, fontSize, width);
   while ((lines.length * fontSize * 1.24 > height) && fontSize > 6.5) {
     fontSize -= 0.25; lines = wrap(value, font, fontSize, width);
@@ -54,8 +55,15 @@ function parentString(source, born) {
   return source ? `${source}${validDate(born) ? `（出生 ${displayDate(born)}）` : ''}` : (validDate(born) ? `出生 ${displayDate(born)}` : '');
 }
 
-function drawCage(page, font, b) {
+function prepareCage(page, font) {
   for (const offset of [0, 279.8]) {
+    // Move only the existing label inside the merged cell; keep every grid line.
+    mask(page, 296, 306 + offset, 211, 20);
+    textBox(page, font, '負責人：', 300, 310 + offset, 49, 18, 12);
+  }
+}
+
+function drawCage(page, font, b, offset = 0) {
     const t = (value, x, top, w, h, size = 10) => textBox(page, font, value, x, top + offset, w, h, size);
     t(b.approvalNo, 249, 116, 116, 17, 10);
     t(b.cageNo, 407, 116, 100, 17, 10);
@@ -71,12 +79,15 @@ function drawCage(page, font, b) {
     const notes = [b.femaleSource || b.femaleBirth ? `母：${parentString(b.femaleSource, b.femaleBirth)}` : '',
       b.maleSource || b.maleBirth ? `公：${parentString(b.maleSource, b.maleBirth)}` : '', b.special].filter(Boolean).join('\n');
     t(notes, 86, 256, 419, 48, 9.5);
-    if (b.responsible) {
-      // The original label is at the far right. Move the fillable name area left of it.
-      mask(page, 365, 307 + offset, 141, 19);
-      t(`負責人：${b.responsible}`, 366, 310, 139, 16, 10);
-    }
-  }
+    t(b.responsible, 350, 310, 156, 16, 10);
+    if (b.demo) t('示範資料', 73, 82, 32, 11, 7.5);
+}
+
+function markBreedingTitle(pages, font, simulated) {
+  const label = `動物繁殖紀錄表（${simulated ? '模擬' : '示範'}）`;
+  mask(pages[0], 199, 61, 199, 26);
+  textBox(pages[0], font, label, 170, 65, 255, 20, 14, { center: true });
+  for (const page of pages.slice(1)) textBox(page, font, label, 170, 25, 255, 18, 10, { center: true });
 }
 
 function drawBreeding(pages, font, b) {
@@ -111,22 +122,34 @@ export async function generatePdf(batches, output = 'cage', loader = loadAsset) 
   if (types.includes('breeding') && batches.some(b => b.deathSimulation?.simulated === true)) doc.setSubject('含模擬死亡資料；不代表實際死亡紀錄');
   const templateDocs = await Promise.all(templates.map(bytes => PDFDocument.load(bytes)));
   const jobs = [];
-  for (const b of batches) {
-    for (const [index, type] of types.entries()) {
-      const source = templateDocs[index];
+  const templatesByType = Object.fromEntries(types.map((type, index) => [type, templateDocs[index]]));
+  if (types.includes('cage')) {
+    for (let i = 0; i < batches.length; i += 2) {
+      const source = templatesByType.cage;
       const pages = await doc.copyPages(source, source.getPageIndices());
       pages.forEach(p => doc.addPage(p));
-      jobs.push({ batch: b, type, pages });
+      jobs.push({ type: 'cage', pages, cards: batches.slice(i, i + 2) });
+    }
+  }
+  if (types.includes('breeding')) {
+    for (const b of batches) {
+      const source = templatesByType.breeding;
+      const pages = await doc.copyPages(source, source.getPageIndices());
+      pages.forEach(p => doc.addPage(p));
+      jobs.push({ batch: b, type: 'breeding', pages });
     }
   }
   // copyPages flushes embedded resources. Embed after copying all templates.
   // Keep the full TrueType font: the fontkit CJK subset loses glyph outlines.
   const font = await doc.embedFont(fontBytes, { subset: false });
-  for (const { batch: b, type, pages } of jobs) {
-    if (type === 'cage') drawCage(pages[0], font, b); else drawBreeding(pages, font, b);
-    const notice = [b.demo ? '示範資料' : '', type === 'breeding' && b.deathSimulation?.simulated === true ? '死亡數為模擬資料' : ''].filter(Boolean).join('｜');
-    if (notice) for (const page of pages) {
-      page.drawText(notice, { x: (page.getWidth() - font.widthOfTextAtSize(notice, 10)) / 2, y: 30, font, size: 10, color: rgb(.6, .32, .2) });
+  font.latinFont = await doc.embedFont(StandardFonts.TimesRoman);
+  for (const { batch: b, type, pages, cards } of jobs) {
+    if (type === 'cage') {
+      prepareCage(pages[0], font);
+      cards.forEach((card, slot) => drawCage(pages[0], font, card, slot * 279.8));
+    } else {
+      drawBreeding(pages, font, b);
+      if (b.demo || b.deathSimulation?.simulated === true) markBreedingTitle(pages, font, b.deathSimulation?.simulated === true);
     }
   }
   return doc.save();

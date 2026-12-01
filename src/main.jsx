@@ -4,6 +4,8 @@ import { Fish, FileText, CreditCard, Upload, ImagePlus, ScanLine, Plus, Trash2, 
 import { newBatch, dayDate, displayDate, moveDate, rackDate, recordsFor, parseLabel, makeDraft, readDraft, STORAGE_KEY } from './model.js';
 import { readPhoto, rotatePhoto } from './ocr.js';
 import BreedingRecords from './BreedingRecords.jsx';
+import OcrReadings from './OcrReadings.jsx';
+import { rankReadings } from './ocr-processing.js';
 import './styles.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -20,25 +22,27 @@ function DownloadFile(bytes, filename, type) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function PaperPreview({ batch, type }) {
+function PaperPreview({ batch, type, cageBatches = [batch] }) {
   const records = recordsFor(batch);
   return <div className="paper-sheet" aria-label={type === 'cage' ? '籠卡版面預覽' : '繁殖表版面預覽'}>
     <svg viewBox="0 0 595.3 841.9" role="img" aria-label="依原始Word表格的PDF版面">
       <image href={`${BASE}templates/${type}.png`} width="595.3" height="841.9" />
       <g fill="#111" fontFamily="serif">
-        {type === 'cage' ? [0, 279.8].map(offset => <g key={offset} transform={`translate(0 ${offset})`}>
-          <text x="249" y="128" fontSize="9">{batch.approvalNo.slice(0, 18)}</text>
-          <text x="407" y="128" fontSize="9">{batch.cageNo.slice(0, 15)}</text>
-          <text x="121" y="157" fontSize="7">{batch.strain.slice(0, 38)}</text>
-          <text x="121" y="191" fontSize="10">{batch.origin.slice(0, 9)}</text>
+        {type === 'cage' && [0, 279.8].map(offset => <g key={`signature-${offset}`} transform={`translate(0 ${offset})`}><rect x="296" y="306" width="211" height="20" fill="white" /><text x="300" y="322" fontSize="12">負責人：</text></g>)}
+        {type === 'cage' ? cageBatches.map((card, slot) => <g key={slot} transform={`translate(0 ${slot * 279.8})`}>
+          <text x="249" y="128" fontSize="9">{card.approvalNo.slice(0, 18)}</text>
+          <text x="407" y="128" fontSize="9">{card.cageNo.slice(0, 15)}</text>
+          <text x="121" y="157" fontSize="7">{card.strain.slice(0, 38)}</text>
+          <text x="121" y="191" fontSize="10">{card.origin.slice(0, 9)}</text>
           <rect x="407" y="146" width="99" height="15" fill="white" />
-          <text x="408" y="157" fontSize="8">{displayDate(moveDate(batch))}</text>
+          <text x="408" y="157" fontSize="8">{displayDate(moveDate(card))}</text>
           <rect x="258" y="179" width="108" height="15" fill="white" />
-          <text x="259" y="191" fontSize="8">{displayDate(batch.birthDate)}</text>
-          <text x="121" y="224" fontSize="9">{batch.purpose.slice(0, 24)}</text>
-          <text x="419" y="224" fontSize="9">{batch.investigator.slice(0, 8)}</text>
-          <text x="87" y="271" fontSize="9">{batch.femaleSource && `母：${batch.femaleSource}`}</text>
-          <text x="87" y="286" fontSize="9">{batch.maleSource && `公：${batch.maleSource}`}</text>
+          <text x="259" y="191" fontSize="8">{displayDate(card.birthDate)}</text>
+          <text x="121" y="224" fontSize="9">{card.purpose.slice(0, 24)}</text>
+          <text x="419" y="224" fontSize="9">{card.investigator.slice(0, 8)}</text>
+          <text x="87" y="271" fontSize="9">{card.femaleSource && `母：${card.femaleSource}`}</text>
+          <text x="87" y="286" fontSize="9">{card.maleSource && `公：${card.maleSource}`}</text>
+          <text x="350" y="321" fontSize="10">{card.responsible}</text>
         </g>) : <>
           <text x="258" y="106" fontSize="10">{batch.origin}</text>
           <text x="449" y="106" fontSize="9">{batch.planNo.slice(0, 12)}</text>
@@ -51,7 +55,7 @@ function PaperPreview({ batch, type }) {
             <text x="254" y="279" fontSize="9">{record.death !== '' ? `${record.death}隻` : ''}</text>
           </g>)}
         </>}
-        {type === 'breeding' && batch.deathSimulation?.simulated === true && <text x="297.6" y="816" textAnchor="middle" fontSize="10" fill="#99613e">死亡數為模擬資料</text>}
+        {type === 'breeding' && (batch.demo || batch.deathSimulation?.simulated === true) && <g><rect x="199" y="61" width="199" height="26" fill="white" /><text x="297.6" y="79" textAnchor="middle" fontSize="14">動物繁殖紀錄表（{batch.deathSimulation?.simulated === true ? '模擬' : '示範'}）</text></g>}
       </g>
     </svg>
   </div>;
@@ -64,9 +68,10 @@ function App() {
   const [output, setOutput] = useState(initial.output);
   const [step, setStep] = useState(1);
   const [previewType, setPreviewType] = useState('cage');
-  const [scope, setScope] = useState('current');
+  const [scope, setScope] = useState('all');
   const [toast, setToast] = useState(null);
   const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrReadings, setOcrReadings] = useState({});
   const [progress, setProgress] = useState({ progress: 0, status: '' });
   const [cropMode, setCropMode] = useState(false);
   const [crop, setCrop] = useState(null);
@@ -79,6 +84,9 @@ function App() {
   const generation = useRef(0);
   const active = batches.find(b => b.id === activeId) || batches[0];
   const visibleType = output === 'both' ? previewType : output;
+  const cagePageStart = Math.floor(batches.findIndex(b => b.id === active.id) / 2) * 2;
+  const previewCageBatches = scope === 'all' ? batches.slice(cagePageStart, cagePageStart + 2) : [active];
+  const activeReadings = ocrReadings[active.id] ? { ...ocrReadings[active.id], candidates: rankReadings(ocrReadings[active.id].candidates, active.labelMode, active.parentOrder) } : null;
   const notify = (text, error = false) => setToast({ text, error });
 
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(makeDraft(batches, output))); } catch {} }, [batches, output]);
@@ -92,7 +100,7 @@ function App() {
   function update(patch, id = active.id) { setBatches(all => all.map(b => b.id === id ? { ...b, ...patch } : b)); }
   function change(key) { return value => update({ [key]: value }); }
   function chooseOutput(value) { setOutput(value); if (value !== 'both') setPreviewType(value); }
-  function addBatch() { const b = newBatch(batches.length + 1); setBatches(all => [...all, b]); setActiveId(b.id); setStep(1); }
+  function addBatch() { const b = newBatch(batches.length + 1); setBatches(all => [...all, b]); setActiveId(b.id); setScope('all'); setStep(1); }
   function removeBatch() {
     if (active.photoUrl) URL.revokeObjectURL(active.photoUrl);
     const remaining = batches.filter(b => b.id !== active.id);
@@ -106,11 +114,11 @@ function App() {
     if (batches.length + accepted.length > 50) { notify('一次最多整理50缸，請先完成目前資料。', true); return; }
     const firstEmpty = !active.photoUrl;
     const additions = accepted.map((file, i) => ({ ...(i === 0 && firstEmpty ? active : newBatch(batches.length + i + (firstEmpty ? 0 : 1))), photoFile: file, photoUrl: URL.createObjectURL(file), photoName: file.name }));
-    setBatches(all => [...(firstEmpty ? all.filter(b => b.id !== active.id) : all), ...additions]);
-    setActiveId(additions[0].id); setStep(1);
+    setBatches(all => firstEmpty ? [...all.map(b => b.id === active.id ? additions[0] : b), ...additions.slice(1)] : [...all, ...additions]);
+    setActiveId(additions[0].id); setScope('all'); setOcrReadings(all => { const copy = { ...all }; additions.forEach(b => delete copy[b.id]); return copy; }); setStep(1);
   }
   function applyText(text = active.labelText, id = active.id, batch = active) {
-    const suggestion = parseLabel(text, batch.labelMode);
+    const suggestion = parseLabel(text, batch.labelMode, batch.parentOrder);
     setBatches(all => all.map(current => {
       if (current.id !== id) return current;
       const patch = Object.fromEntries(Object.entries(suggestion).filter(([key]) => !current[key]));
@@ -123,12 +131,23 @@ function App() {
     if (!active.photoFile || ocrBusy) return;
     const batch = active;
     setOcrBusy(true); setProgress({ progress: 0, status: '準備辨識' });
-    try { const text = await readPhoto(batch.photoFile, crop, setProgress); applyText(text, batch.id, batch); if (!text) notify('未辨識到清楚文字。可框選標籤後重試，或直接輸入資料。', true); }
+    try {
+      const result = await readPhoto(batch.photoFile, crop, setProgress, { language: batch.ocrLanguage, labelMode: batch.labelMode, parentOrder: batch.parentOrder });
+      setOcrReadings(all => ({ ...all, [batch.id]: { candidates: result.candidates, selected: result.candidates[0]?.id } }));
+      setBatches(all => all.map(current => {
+        if (current.id !== batch.id) return current;
+        const patch = Object.fromEntries(Object.entries(result.agreed).filter(([key]) => !current[key]));
+        const labelText = current.labelText && current.labelText !== batch.labelText ? current.labelText : result.text;
+        return { ...current, labelText, ...patch };
+      }));
+      if (!result.text) notify('未辨識到清楚文字。請先框選標籤，或直接輸入資料。', true);
+      else notify('已完成3次辨識。多次一致的空白欄位已帶入，其他內容請比較候選後核對。');
+    }
     catch { notify('照片辨識未完成。請確認網路後重試，或直接填寫下方資料。', true); }
     finally { setOcrBusy(false); }
   }
   async function rotate() {
-    try { const file = await rotatePhoto(active.photoFile); URL.revokeObjectURL(active.photoUrl); update({ photoFile: file, photoUrl: URL.createObjectURL(file) }); setCrop(null); }
+    try { const file = await rotatePhoto(active.photoFile); URL.revokeObjectURL(active.photoUrl); update({ photoFile: file, photoUrl: URL.createObjectURL(file) }); setCrop(null); setOcrReadings(all => ({ ...all, [active.id]: null })); }
     catch (e) { notify(e.message, true); }
   }
   function point(event) {
@@ -166,7 +185,7 @@ function App() {
   }
   function loadDemo() {
     const b = { ...newBatch(batches.length + 1), name: '示範魚群', strain: 'demo:GFP', birthDate: '2026-10-01', labelMode: 'group', demo: true };
-    setBatches(all => [...all, b]); setActiveId(b.id); setOutput('both'); setStep(2); notify('已加入獨立示範魚群，輸出的PDF會標示「示範資料」。');
+    setBatches(all => [...all, b]); setActiveId(b.id); setScope('current'); setOutput('both'); setStep(2); notify('已加入獨立示範魚群，輸出的表單會標示示範資料。');
   }
 
   const outputLabel = output === 'cage' ? '籠(架)卡' : output === 'breeding' ? '繁殖紀錄表' : '兩種表單';
@@ -200,20 +219,20 @@ function App() {
             <section className="panel upload-panel"><div className="panel-heading"><h3><ImagePlus size={18} />魚缸標籤照片</h3><span className="optional-tag">可多張上傳</span></div>
               {!active.photoUrl ? <div className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); addPhotos(e.dataTransfer.files); }}><div className="upload-symbol"><Upload size={28} strokeWidth={1.5} /></div><strong>把魚缸照片拖曳到這裡</strong><p>也可以選擇檔案，從一張標籤開始。</p><button className="button primary" onClick={() => photoInput.current.click()}><ImagePlus size={17} />選擇照片</button><small>JPG、PNG、WebP，每張最多15MB</small></div> : <>
                 <div className="photo-scroll"><div ref={photoArea} className={`photo-area ${cropMode ? 'cropping' : ''}`} onPointerDown={startCrop} onPointerMove={moveCrop} onPointerUp={endCrop} onPointerCancel={endCrop}><img src={active.photoUrl} alt={`${active.name}的魚缸標籤照片`} draggable={false} />{crop && <div className="crop-box" style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }} />}</div></div>
-                <div className="photo-toolbar"><span title={active.photoName}>{active.photoName}</span><div><button className={`icon-button ${cropMode ? 'toggled' : ''}`} onClick={() => setCropMode(!cropMode)} aria-label="框選標籤" title="框選標籤"><Crop size={17} /></button><button className="icon-button" onClick={rotate} disabled={ocrBusy} aria-label="旋轉照片" title="旋轉照片"><RotateCw size={17} /></button><button className="icon-button" onClick={() => setZoom(true)} aria-label="放大照片" title="放大照片"><ImagePlus size={17} /></button></div></div>
+                <div className="photo-toolbar"><span title={active.photoName}>{active.photoName}</span><div><button className={`button secondary small ${cropMode ? 'toggled' : ''}`} onClick={() => setCropMode(!cropMode)} aria-label="框選標籤" title="框選標籤"><Crop size={17} />框選標籤</button><button className="icon-button" onClick={rotate} disabled={ocrBusy} aria-label="旋轉照片" title="旋轉照片"><RotateCw size={17} /></button><button className="icon-button" onClick={() => setZoom(true)} aria-label="放大照片" title="放大照片"><ImagePlus size={17} /></button></div></div>
                 {cropMode && <p className="inline-help">拖曳框選標籤範圍，辨識時只讀取框內文字。</p>}
-                <div className="recognize-row"><button className="button primary" disabled={ocrBusy} onClick={recognize}>{ocrBusy ? <LoaderCircle size={17} className="spin" /> : <ScanLine size={17} />}{ocrBusy ? '辨識中…' : '辨識照片文字'}</button><button className="text-button" onClick={() => photoInput.current.click()} disabled={ocrBusy}>加入其他照片</button></div>
-                {ocrBusy && <div className="ocr-progress" role="status"><div><span>載入辨識資料並讀取標籤</span><span>{Math.round((progress.progress || 0) * 100)}%</span></div><progress max="1" value={progress.progress || 0} /></div>}
+                <div className="ocr-language"><label htmlFor="ocr-language">辨識內容</label><select id="ocr-language" value={active.ocrLanguage || 'eng'} onChange={e => change('ocrLanguage')(e.target.value)} disabled={ocrBusy}><option value="eng">英文魚系與日期（建議）</option><option value="mixed">中英混合（含中文標籤）</option></select></div><div className="recognize-row"><button className="button primary" disabled={ocrBusy} onClick={recognize}>{ocrBusy ? <LoaderCircle size={17} className="spin" /> : <ScanLine size={17} />}{ocrBusy ? '辨識中…' : '辨識照片文字'}</button><button className="text-button" onClick={() => photoInput.current.click()} disabled={ocrBusy}>加入其他照片</button></div>
+                {ocrBusy && <div className="ocr-progress" role="status"><div><span>{progress.status || '準備辨識'}</span><span>{Math.round((progress.progress || 0) * 100)}%</span></div><progress max="1" value={progress.progress || 0} /></div>}
               </>}
-              <div className="quiet-note"><Info size={15} /><span>手寫標籤可能辨識不完整，請核對魚系與日期；也可以直接輸入資料。</span></div>
+              <div className="quiet-note"><Info size={15} /><span>先框選手寫標籤可減少魚缸背景干擾。辨識會比較3種處理結果，日期中的點與0仍請人工核對。</span></div>
             </section>
 
-            <section className="panel"><div className="panel-heading"><h3>標籤文字</h3><span className="optional-tag">選填</span></div><div className="label-mode"><label htmlFor="label-mode">這張標籤記錄的是</label><select id="label-mode" value={active.labelMode} onChange={e => change('labelMode')(e.target.value)}><option value="parents">親代配對：母魚／公魚</option><option value="group">本缸魚系與出生日期</option></select></div><label className="sr-only" htmlFor="label-text">辨識出的標籤文字</label><textarea id="label-text" rows="4" value={active.labelText} onChange={e => change('labelText')(e.target.value)} placeholder="照片辨識結果會顯示在這裡，也可貼上或修改文字。" /><div className="textarea-footer"><small>親魚的日期會填入親代欄位，不會當成本批出生日期。</small><button className="text-button" onClick={() => applyText()}>套用文字</button></div></section>
+            <section className="panel"><div className="panel-heading"><h3>標籤文字</h3><span className="optional-tag">選填</span></div><div className="label-mode"><label htmlFor="label-mode">這張標籤記錄的是</label><select id="label-mode" value={active.labelMode} onChange={e => change('labelMode')(e.target.value)}><option value="parents">親代配對：母魚／公魚</option><option value="group">本缸魚系與出生日期</option></select></div>{active.labelMode === 'parents' && <div className="label-mode"><label htmlFor="parent-order">親魚排列</label><select id="parent-order" value={active.parentOrder || 'symbols'} onChange={e => change('parentOrder')(e.target.value)}><option value="symbols">依♀／♂或公母文字辨識</option><option value="female-first">上方母魚，下方公魚</option><option value="male-first">上方公魚，下方母魚</option></select></div>}<OcrReadings readings={activeReadings} onSelect={candidate => { update({ labelText: candidate.text }); setOcrReadings(all => ({ ...all, [active.id]: { ...all[active.id], selected: candidate.id } })); }} /><label className="sr-only" htmlFor="label-text">辨識出的標籤文字</label><textarea id="label-text" rows="4" value={active.labelText} onChange={e => change('labelText')(e.target.value)} placeholder="照片辨識結果會顯示在這裡，也可貼上或修改文字。" /><div className="textarea-footer"><small>親魚的日期會填入親代欄位，不會當成本批出生日期。</small><button className="text-button" onClick={() => applyText()}>套用文字</button></div></section>
             <div className="step-footer"><span>沒有照片也可以直接填資料。</span><button className="button primary" onClick={() => setStep(2)}>下一步：確認資料</button></div>
           </>}
 
           {step === 2 && <>
-            <section className="panel"><div className="panel-heading"><h3>要製作哪一份表單？</h3><span className="optional-tag">可一起輸出</span></div><div className="output-choices" role="radiogroup" aria-label="輸出表單種類">{[['cage', '籠(架)卡', 'A4一頁・兩張相同籠卡', CreditCard], ['breeding', '繁殖紀錄表', '出生起30天・第30天上架', FileText], ['both', '兩種都要', '合併為一份PDF', Layers]].map(([value, title, description, Icon]) => <button key={value} role="radio" aria-checked={output === value} className={`output-choice ${output === value ? 'chosen' : ''}`} onClick={() => chooseOutput(value)}><Icon size={21} /><strong>{title}</strong><small>{description}</small>{output === value && <CheckCircle2 size={17} className="choice-check" />}</button>)}</div></section>
+            <section className="panel"><div className="panel-heading"><h3>要製作哪一份表單？</h3><span className="optional-tag">可一起輸出</span></div><div className="output-choices" role="radiogroup" aria-label="輸出表單種類">{[['cage', '籠(架)卡', 'A4兩缸一頁・空位保留表格', CreditCard], ['breeding', '繁殖紀錄表', '出生起30天・第30天上架', FileText], ['both', '兩種都要', '合併為一份PDF', Layers]].map(([value, title, description, Icon]) => <button key={value} role="radio" aria-checked={output === value} className={`output-choice ${output === value ? 'chosen' : ''}`} onClick={() => chooseOutput(value)}><Icon size={21} /><strong>{title}</strong><small>{description}</small>{output === value && <CheckCircle2 size={17} className="choice-check" />}</button>)}</div></section>
             <section className="panel"><div className="panel-heading"><h3>魚群基本資料</h3><span className="optional-tag">未填欄位留白</span></div><div className="form-grid">
               {FieldFor('name', '魚缸／批次名稱', { placeholder: '用來辨識魚群與命名檔案' })}
               {FieldFor('strain', '品系', { placeholder: '例如 OXT:Gal4;UAS:TeNT-GFP' })}
@@ -232,10 +251,10 @@ function App() {
             <div className="step-footer"><button className="text-button" onClick={() => setStep(1)}>回到照片</button><button className="button primary" disabled={pdfBusy} onClick={buildPdf}>{pdfBusy ? <LoaderCircle className="spin" size={17} /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div>
           </>}
 
-          {step === 3 && <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">準備列印</span><h3 className="large">{outputLabel}</h3></div><span className="optional-tag">A4・原版範本</span></div><p className="section-note">先確認PDF中的資料與分頁，再下載或開啟列印。</p><div className="export-scope"><label htmlFor="export-scope">輸出範圍</label><select id="export-scope" value={scope} onChange={e => setScope(e.target.value)}><option value="current">目前這缸：{active.name}</option><option value="all">全部{batches.length}缸，合併成一份PDF</option></select></div>{!pdfUrl ? <div className="export-empty"><FileText size={48} strokeWidth={1.1} /><h3>表單資料準備好了</h3><p>按下產生預覽，檢查實際PDF版面。</p><button className="button primary" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div> : <><div className="export-buttons"><button className="button primary" onClick={() => DownloadFile(pdfBytes, filename(), 'application/pdf')}><Download size={17} />下載PDF</button><button className="button secondary" onClick={() => window.open(pdfUrl, '_blank', 'noopener,noreferrer')}><Printer size={17} />開啟列印版</button><button className="text-button" onClick={buildPdf} disabled={pdfBusy}><RotateCw size={15} />更新預覽</button></div><iframe title="PDF列印預覽" className="pdf-frame" src={pdfUrl} /></>}<div className="step-footer"><button className="text-button" onClick={() => setStep(2)}>回到資料編輯</button><span>匯出PDF不包含照片。</span></div></section>}
+          {step === 3 && <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">準備列印</span><h3 className="large">{outputLabel}</h3></div><span className="optional-tag">A4・原版範本</span></div><p className="section-note">先確認PDF中的資料與分頁，再下載或開啟列印。</p><div className="export-scope"><label htmlFor="export-scope">輸出範圍</label><select id="export-scope" value={scope} onChange={e => setScope(e.target.value)}><option value="current">目前這缸：{active.name}</option><option value="all">全部{batches.length}缸，合併輸出</option></select></div>{!pdfUrl ? <div className="export-empty"><FileText size={48} strokeWidth={1.1} /><h3>表單資料準備好了</h3><p>按下產生預覽，檢查實際PDF版面。</p><button className="button primary" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div> : <><div className="export-buttons"><button className="button primary" onClick={() => DownloadFile(pdfBytes, filename(), 'application/pdf')}><Download size={17} />下載PDF</button><button className="button secondary" onClick={() => window.open(pdfUrl, '_blank', 'noopener,noreferrer')}><Printer size={17} />開啟列印版</button><button className="text-button" onClick={buildPdf} disabled={pdfBusy}><RotateCw size={15} />更新預覽</button></div><iframe title="PDF列印預覽" className="pdf-frame" src={pdfUrl} /></>}<div className="step-footer"><button className="text-button" onClick={() => setStep(2)}>回到資料編輯</button><span>匯出PDF不包含照片。</span></div></section>}
         </section>
 
-        <aside className="preview-column"><div className="preview-sticky"><div className="preview-heading"><span>版面速覽</span><span className="live-label"><span />即時資料</span></div><div className="preview-tabs"><button className={visibleType === 'cage' ? 'active' : ''} onClick={() => { setPreviewType('cage'); if (output === 'breeding') chooseOutput('cage'); }}>籠(架)卡</button><button className={visibleType === 'breeding' ? 'active' : ''} onClick={() => { setPreviewType('breeding'); if (output === 'cage') chooseOutput('breeding'); }}>繁殖紀錄表</button></div><PaperPreview batch={active} type={visibleType} /><div className="preview-caption"><span>A4・直式</span><span>{visibleType === 'cage' ? '每頁兩張籠卡' : '第一頁速覽・完整PDF共2頁'}</span></div><div className="preview-note"><CheckCircle2 size={16} /><span>保留原表的欄位、框線與合併儲存格，補充欄位皆可留白。</span></div>{step !== 3 && <button className="button secondary full" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}查看完整PDF</button>}</div></aside>
+        <aside className="preview-column"><div className="preview-sticky"><div className="preview-heading"><span>版面速覽</span><span className="live-label"><span />即時資料</span></div><div className="preview-tabs"><button className={visibleType === 'cage' ? 'active' : ''} onClick={() => { setPreviewType('cage'); if (output === 'breeding') chooseOutput('cage'); }}>籠(架)卡</button><button className={visibleType === 'breeding' ? 'active' : ''} onClick={() => { setPreviewType('breeding'); if (output === 'cage') chooseOutput('breeding'); }}>繁殖紀錄表</button></div><PaperPreview batch={active} type={visibleType} cageBatches={previewCageBatches} /><div className="preview-caption"><span>A4・直式</span><span>{visibleType === 'cage' ? '兩缸一頁・空位保留表格' : '第一頁速覽・完整PDF共2頁'}</span></div><div className="preview-note"><CheckCircle2 size={16} /><span>保留原表的欄位、框線與合併儲存格，補充欄位皆可留白。</span></div>{step !== 3 && <button className="button secondary full" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}查看完整PDF</button>}</div></aside>
       </div>
       <footer className="workspace-footer"><span><Fish size={15} />FishCard 魚卡</span><span>照片不會上傳至GitHub或辨識伺服器，文字草稿保留在此瀏覽器。</span><a href="https://github.com/cherry921120-cloud/one" target="_blank" rel="noreferrer">GitHub 原始碼</a></footer>
     </main>

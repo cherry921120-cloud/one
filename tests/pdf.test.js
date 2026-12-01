@@ -33,3 +33,17 @@ test('含模擬死亡數的繁殖PDF保留模擬資料註記，籠卡單獨匯�
   const cage = await PDFDocument.load(await generatePdf([b], 'cage', loader));
   assert.equal(cage.getSubject(), undefined);
 });
+
+test('籠卡一缸一卡、兩缸一頁，單數缸保留原空白表格，A4尺寸不變', async () => {
+  const original = await PDFDocument.load(await loader('templates/cage.pdf'));
+  const size = original.getPage(0).getSize();
+  await mkdir(new URL('../test-output/', import.meta.url), { recursive: true });
+  for (const count of [1, 2, 3]) {
+    const batches = Array.from({ length: count }, (_, i) => ({ ...newBatch(i + 1), cageNo: `TEST-CAGE-${i + 1}`, strain: `test${i + 1}:GFP`, origin: `測試來源${i + 1}`, birthDate: '2026-01-01' }));
+    const bytes = await generatePdf(batches, 'cage', loader), pdf = await PDFDocument.load(bytes);
+    assert.equal(pdf.getPageCount(), Math.ceil(count / 2));
+    assert.ok(pdf.getPages().every(page => JSON.stringify(page.getSize()) === JSON.stringify(size)));
+    await writeFile(new URL(`../test-output/packed-cages-${count}.pdf`, import.meta.url), bytes);
+    if (count === 2) assert.equal((await PDFDocument.load(await generatePdf(batches, 'both', loader))).getPageCount(), 5);
+  }
+});

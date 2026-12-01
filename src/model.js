@@ -1,5 +1,5 @@
 export const STORAGE_KEY = 'fishcard-draft-v1';
-export const TEXT_FIELDS = ['name', 'labelText', 'strain', 'birthDate', 'origin', 'species', 'maleSource', 'maleBirth', 'femaleSource', 'femaleBirth', 'approvalNo', 'cageNo', 'purpose', 'investigator', 'responsible', 'expectedOutDate', 'planNo', 'breeder', 'special', 'moveDate', 'rackDate', 'maleCount', 'femaleCount', 'simulationMode', 'simulationStartMin', 'simulationStartMax'];
+export const TEXT_FIELDS = ['name', 'labelText', 'strain', 'birthDate', 'origin', 'species', 'maleSource', 'maleBirth', 'femaleSource', 'femaleBirth', 'approvalNo', 'cageNo', 'purpose', 'investigator', 'responsible', 'expectedOutDate', 'planNo', 'breeder', 'special', 'moveDate', 'rackDate', 'maleCount', 'femaleCount', 'simulationMode', 'simulationStartMin', 'simulationStartMax', 'ocrLanguage', 'parentOrder'];
 
 export function newBatch(index = 1) {
   return {
@@ -9,6 +9,7 @@ export function newBatch(index = 1) {
     planNo: '', breeder: '', special: '', moveDate: '', rackDate: '', maleCount: '', femaleCount: '',
     autoMove: true, autoRack: true, labelMode: 'parents', deaths: Array(30).fill(''), demo: false,
     simulationMode: 'perDay', simulationStartMin: '7', simulationStartMax: '9', deathSimulation: null,
+    ocrLanguage: 'eng', parentOrder: 'symbols',
   };
 }
 
@@ -110,6 +111,7 @@ export function validateBatches(batches, output) {
 
 export function extractDate(text) {
   const full = String(text).match(/\b((?:19|20|21)\d{2})\s*[./年-]\s*(\d{1,2})\s*[./月-]\s*(\d{1,2})(?:日)?\b/)
+    || String(text).match(/\b((?:19|20|21)\d{2})\s*[./-]\s*(\d{2})(\d{2})\b/)
     || String(text).match(/\b((?:19|20|21)\d{2})(\d{2})(\d{2})\b/);
   if (!full) return '';
   const value = `${full[1]}-${full[2].padStart(2, '0')}-${full[3].padStart(2, '0')}`;
@@ -124,10 +126,25 @@ export function extractStrain(text) {
   return wt ? 'WT×WT' : '';
 }
 
-export function parseLabel(text, mode = 'parents') {
+export function parseLabel(text, mode = 'parents', parentOrder = 'symbols') {
   const result = {};
-  const lines = String(text).split(/[\r\n]+/).filter(Boolean);
+  const lines = [];
+  for (const line of String(text).split(/[\r\n]+/).map(value => value.trim()).filter(Boolean)) {
+    if (lines.length && !extractStrain(line) && extractDate(line) && !/[♀♂母公]|\b(?:female|male)\b/i.test(line)) lines[lines.length - 1] += ` ${line}`;
+    else if (lines.length && /^(?:♀|♂|母|公|female|male)\s*[:：]?\s*$/i.test(lines[lines.length - 1])) lines[lines.length - 1] += ` ${line}`;
+    else lines.push(line);
+  }
   if (mode === 'parents') {
+    if (['female-first', 'male-first'].includes(parentOrder)) {
+      const parents = lines.filter(line => extractStrain(line)).slice(0, 2);
+      parents.forEach((line, index) => {
+        const prefix = (index === 0) === (parentOrder === 'female-first') ? 'female' : 'male';
+        const strain = extractStrain(line), born = extractDate(line);
+        if (strain) result[`${prefix}Source`] = strain;
+        if (born) result[`${prefix}Birth`] = born;
+      });
+      return result;
+    }
     for (const line of lines) {
       const female = /♀|母|\bfemale\b/i.test(line);
       const male = !female && /♂|公|\bmale\b/i.test(line);
@@ -163,6 +180,8 @@ export function readDraft(raw) {
     for (const key of TEXT_FIELDS) if (typeof item[key] === 'string') b[key] = item[key].slice(0, key === 'labelText' ? 10000 : key === 'special' ? 1500 : 300);
     b.autoMove = item.autoMove !== false; b.autoRack = item.autoRack !== false;
     b.labelMode = item.labelMode === 'group' ? 'group' : 'parents'; b.demo = item.demo === true;
+    b.ocrLanguage = item.ocrLanguage === 'mixed' ? 'mixed' : 'eng';
+    b.parentOrder = ['female-first', 'male-first'].includes(item.parentOrder) ? item.parentOrder : 'symbols';
     b.deaths = Array.from({ length: 30 }, (_, n) => /^\d{1,4}$/.test(String(item.deaths?.[n] ?? '')) ? String(item.deaths[n]) : '');
     b.simulationMode = item.simulationMode === 'total' ? 'total' : 'perDay';
     for (const key of ['simulationStartMin', 'simulationStartMax']) {
