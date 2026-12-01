@@ -108,6 +108,7 @@ export async function generatePdf(batches, output = 'cage', loader = loadAsset) 
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   doc.setTitle('魚群表單'); doc.setProducer('FishCard'); doc.setCreator('FishCard');
+  if (types.includes('breeding') && batches.some(b => b.deathSimulation?.simulated === true)) doc.setSubject('含模擬死亡資料；不代表實際死亡紀錄');
   const templateDocs = await Promise.all(templates.map(bytes => PDFDocument.load(bytes)));
   const jobs = [];
   for (const b of batches) {
@@ -123,8 +124,9 @@ export async function generatePdf(batches, output = 'cage', loader = loadAsset) 
   const font = await doc.embedFont(fontBytes, { subset: false });
   for (const { batch: b, type, pages } of jobs) {
     if (type === 'cage') drawCage(pages[0], font, b); else drawBreeding(pages, font, b);
-    if (b.demo) for (const page of pages) {
-        page.drawText('示範資料', { x: 220, y: 30, font, size: 10, color: rgb(.6, .32, .2) });
+    const notice = [b.demo ? '示範資料' : '', type === 'breeding' && b.deathSimulation?.simulated === true ? '死亡數為模擬資料' : ''].filter(Boolean).join('｜');
+    if (notice) for (const page of pages) {
+      page.drawText(notice, { x: (page.getWidth() - font.widthOfTextAtSize(notice, 10)) / 2, y: 30, font, size: 10, color: rgb(.6, .32, .2) });
     }
   }
   return doc.save();

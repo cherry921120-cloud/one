@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Fish, FileText, CreditCard, Upload, ImagePlus, ScanLine, Plus, Trash2, Check, Download, Printer, RotateCw, Crop, Save, FolderOpen, X, Info, CheckCircle2, LoaderCircle, Layers, PencilLine, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { newBatch, dayDate, displayDate, moveDate, rackDate, recordsFor, parseLabel, makeDraft, readDraft, STORAGE_KEY } from './model.js';
 import { readPhoto, rotatePhoto } from './ocr.js';
+import BreedingRecords from './BreedingRecords.jsx';
 import './styles.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -50,6 +51,7 @@ function PaperPreview({ batch, type }) {
             <text x="254" y="279" fontSize="9">{record.death !== '' ? `${record.death}隻` : ''}</text>
           </g>)}
         </>}
+        {type === 'breeding' && batch.deathSimulation?.simulated === true && <text x="297.6" y="816" textAnchor="middle" fontSize="10" fill="#99613e">死亡數為模擬資料</text>}
       </g>
     </svg>
   </div>;
@@ -169,7 +171,6 @@ function App() {
 
   const outputLabel = output === 'cage' ? '籠(架)卡' : output === 'breeding' ? '繁殖紀錄表' : '兩種表單';
   const FieldFor = (key, label, props = {}) => <Field key={key} label={label} value={active[key]} onChange={change(key)} {...props} />;
-  const records = recordsFor(active);
 
   return <>
     <header className="site-header"><div className="header-inner">
@@ -227,7 +228,7 @@ function App() {
               {output !== 'breeding' && <>{FieldFor('approvalNo', '動物實驗(課程)核准證書字號')}{FieldFor('cageNo', '籠號')}{FieldFor('purpose', '用途')}{FieldFor('investigator', '主持人')}{FieldFor('responsible', '負責人')}{FieldFor('expectedOutDate', '預計移出日', { type: 'date' })}{FieldFor('maleCount', '公魚隻數', { type: 'number', min: 0, max: 9999, hint: '不分公母時留白。' })}{FieldFor('femaleCount', '母魚隻數', { type: 'number', min: 0, max: 9999, hint: '不分公母時留白。' })}</>}
               {output !== 'cage' && <>{FieldFor('planNo', '計畫編號')}{FieldFor('breeder', '繁殖人員', { hint: '未填時保留原表的空白簽名欄。' })}</>}
             </div>{output !== 'breeding' && <div className="field special-field"><label htmlFor="special-notes">特殊交待事項（選填）</label><textarea id="special-notes" rows="3" value={active.special} onChange={e => change('special')(e.target.value)} placeholder="親代資料會自動列入，也可補充其他事項。" /></div>}</section>
-            {output !== 'cage' && <section className="panel"><div className="panel-heading"><h3>30天繁殖紀錄</h3><span className="optional-tag">死亡隻數可逐日填寫</span></div><div className="feeding-rules"><span><b>1–7天</b>無</span><span><b>8–14天</b>草履蟲</span><span><b>15–21天</b>混餵</span><span><b>22天起</b>豐年蝦</span></div><p className="section-note">備註欄維持空白，不產生時間。死亡數未填時留白；確認無死亡時可填0。</p>{!records.length ? <div className="empty-records">填入本批魚出生日期後，這裡會顯示30天的日期與食物。</div> : <><div className="record-actions"><button className="text-button" onClick={() => update({ deaths: Array(30).fill('0') })}><CheckCircle2 size={15} />確認全期無死亡，填0</button><button className="text-button muted" onClick={() => update({ deaths: Array(30).fill('') })}>清空死亡數</button></div><div className="records-scroll"><table className="records-table"><thead><tr><th>天數</th><th>日期</th><th>餵食</th><th>死亡隻數</th><th>上架日期</th></tr></thead><tbody>{records.map((r, i) => <tr key={r.day}><td><span className="day-label">{r.day}</span></td><td>{displayDate(r.date)}</td><td>{r.food}</td><td><input type="number" min="0" max="9999" aria-label={`第${r.day}天死亡隻數`} placeholder="留白" value={active.deaths[i]} onChange={e => { const deaths = [...active.deaths]; deaths[i] = e.target.value; update({ deaths }); }} /></td><td>{displayDate(r.rackDate) || '—'}</td></tr>)}</tbody></table></div></>}</section>}
+            {output !== 'cage' && <BreedingRecords batch={active} onChange={update} notify={notify} />}
             <div className="step-footer"><button className="text-button" onClick={() => setStep(1)}>回到照片</button><button className="button primary" disabled={pdfBusy} onClick={buildPdf}>{pdfBusy ? <LoaderCircle className="spin" size={17} /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div>
           </>}
 

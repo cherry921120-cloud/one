@@ -1,5 +1,5 @@
 export const STORAGE_KEY = 'fishcard-draft-v1';
-export const TEXT_FIELDS = ['name', 'labelText', 'strain', 'birthDate', 'origin', 'species', 'maleSource', 'maleBirth', 'femaleSource', 'femaleBirth', 'approvalNo', 'cageNo', 'purpose', 'investigator', 'responsible', 'expectedOutDate', 'planNo', 'breeder', 'special', 'moveDate', 'rackDate', 'maleCount', 'femaleCount'];
+export const TEXT_FIELDS = ['name', 'labelText', 'strain', 'birthDate', 'origin', 'species', 'maleSource', 'maleBirth', 'femaleSource', 'femaleBirth', 'approvalNo', 'cageNo', 'purpose', 'investigator', 'responsible', 'expectedOutDate', 'planNo', 'breeder', 'special', 'moveDate', 'rackDate', 'maleCount', 'femaleCount', 'simulationMode', 'simulationStartMin', 'simulationStartMax'];
 
 export function newBatch(index = 1) {
   return {
@@ -8,6 +8,7 @@ export function newBatch(index = 1) {
     approvalNo: '', cageNo: '', purpose: '', investigator: '', responsible: '', expectedOutDate: '',
     planNo: '', breeder: '', special: '', moveDate: '', rackDate: '', maleCount: '', femaleCount: '',
     autoMove: true, autoRack: true, labelMode: 'parents', deaths: Array(30).fill(''), demo: false,
+    simulationMode: 'perDay', simulationStartMin: '7', simulationStartMax: '9', deathSimulation: null,
   };
 }
 
@@ -44,6 +45,54 @@ export function recordsFor(batch) {
     day: i + 1, date: dayDate(batch.birthDate, i + 1), food: foodForDay(i + 1),
     death: batch.deaths?.[i] ?? '', rackDate: i === 29 ? rackDate(batch) : '',
   }));
+}
+
+export function deathSummary(deaths = []) {
+  const entries = Array.from({ length: 30 }, (_, i) => deaths[i]);
+  const filled = entries.filter(value => value !== '' && value != null && /^\d{1,4}$/.test(String(value))).map(Number);
+  return {
+    filledDays: filled.length,
+    zeroDays: filled.filter(value => value === 0).length,
+    nonzeroDays: filled.filter(value => value > 0).length,
+    totalDeaths: filled.reduce((sum, value) => sum + value, 0),
+    firstDeathDay: entries.findIndex(value => value !== '' && Number(value) > 0) + 1,
+  };
+}
+
+export function simulateDeaths({ mode = 'perDay', startMin = 7, startMax = 9 } = {}, random = Math.random) {
+  const first = Number(startMin), last = Number(startMax);
+  if (!['perDay', 'total'].includes(mode)) throw new Error('請選擇5～10隻的計算方式。');
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > 22 || first > last) {
+    throw new Error('起始日請填第1～22天的整數，最早日不能晚於最晚日。');
+  }
+  const integer = (min, max) => min + Math.floor(random() * (max - min + 1));
+  const startDay = integer(first, last);
+  const eligibleCount = 31 - startDay;
+  // 18–21 zero days in the whole 30-day form means 9–12 nonzero days.
+  // With at most 10 deaths in total, only 9 or 10 nonzero days are feasible.
+  const choices = [18, 19, 20, 21].filter(zeros => 30 - zeros <= eligibleCount && (mode !== 'total' || 30 - zeros <= 10));
+  const zeroDays = choices[integer(0, choices.length - 1)];
+  const nonzeroDays = 30 - zeroDays;
+  const candidates = Array.from({ length: 30 - startDay }, (_, i) => startDay + i + 1);
+  for (let i = candidates.length - 1; i > 0; i -= 1) {
+    const j = integer(0, i); [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+  // The sampled starting day is the actual first nonzero day, not just a lower bound.
+  const days = [startDay, ...candidates.slice(0, nonzeroDays - 1)];
+  const deaths = Array(30).fill('0');
+  if (mode === 'perDay') {
+    for (const day of days) deaths[day - 1] = String(integer(5, 10));
+  } else {
+    const total = integer(Math.max(5, nonzeroDays), 10);
+    for (const day of days) deaths[day - 1] = '1';
+    for (let n = nonzeroDays; n < total; n += 1) {
+      const day = days[integer(0, days.length - 1)]; deaths[day - 1] = String(Number(deaths[day - 1]) + 1);
+    }
+  }
+  return {
+    deaths,
+    deathSimulation: { simulated: true, mode, startDay, ...deathSummary(deaths), manuallyEdited: false },
+  };
 }
 
 export function validateBatches(batches, output) {
@@ -115,6 +164,17 @@ export function readDraft(raw) {
     b.autoMove = item.autoMove !== false; b.autoRack = item.autoRack !== false;
     b.labelMode = item.labelMode === 'group' ? 'group' : 'parents'; b.demo = item.demo === true;
     b.deaths = Array.from({ length: 30 }, (_, n) => /^\d{1,4}$/.test(String(item.deaths?.[n] ?? '')) ? String(item.deaths[n]) : '');
+    b.simulationMode = item.simulationMode === 'total' ? 'total' : 'perDay';
+    for (const key of ['simulationStartMin', 'simulationStartMax']) {
+      if (!/^\d{1,2}$/.test(b[key]) || Number(b[key]) < 1 || Number(b[key]) > 22) b[key] = key === 'simulationStartMin' ? '7' : '9';
+    }
+    if (item.deathSimulation?.simulated === true) {
+      b.deathSimulation = {
+        simulated: true, mode: item.deathSimulation.mode === 'total' ? 'total' : 'perDay',
+        startDay: deathSummary(b.deaths).firstDeathDay,
+        ...deathSummary(b.deaths), manuallyEdited: item.deathSimulation.manuallyEdited === true,
+      };
+    }
     return b;
   });
   return { batches, output };

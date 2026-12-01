@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { PDFDocument } from 'pdf-lib';
-import { newBatch } from '../src/model.js';
+import { newBatch, simulateDeaths } from '../src/model.js';
 import { generatePdf } from '../src/pdf.js';
 
 const loader = path => readFile(new URL(`../public/${path}`, import.meta.url));
@@ -20,4 +20,16 @@ test('以真實原範本匯出完整中文PDF，兩種表格合併三頁', async
   assert.ok(bytes.byteLength > 10000);
   await mkdir(new URL('../test-output/', import.meta.url), { recursive: true });
   await writeFile(new URL('../test-output/complete.pdf', import.meta.url), bytes);
+});
+
+test('含模擬死亡數的繁殖PDF保留模擬資料註記，籠卡單獨匯出不受影響', async () => {
+  const b = { ...newBatch(), birthDate: '2026-01-01', ...simulateDeaths() };
+  const bytes = await generatePdf([b], 'both', loader);
+  const pdf = await PDFDocument.load(bytes);
+  assert.equal(pdf.getPageCount(), 3);
+  assert.match(pdf.getSubject(), /模擬死亡資料/);
+  await mkdir(new URL('../test-output/', import.meta.url), { recursive: true });
+  await writeFile(new URL('../test-output/simulation.pdf', import.meta.url), bytes);
+  const cage = await PDFDocument.load(await generatePdf([b], 'cage', loader));
+  assert.equal(cage.getSubject(), undefined);
 });
