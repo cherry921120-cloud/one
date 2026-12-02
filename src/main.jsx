@@ -6,6 +6,7 @@ import { readPhoto, rotatePhoto } from './ocr.js';
 import BreedingRecords from './BreedingRecords.jsx';
 import OcrReadings from './OcrReadings.jsx';
 import { rankReadings } from './ocr-processing.js';
+import { CAGE_SHEET, CAGE_CROP, cageSlots } from './cage-layout.js';
 import './styles.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -22,14 +23,13 @@ function DownloadFile(bytes, filename, type) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-function PaperPreview({ batch, type, cageBatches = [batch] }) {
-  const records = recordsFor(batch);
-  return <div className="paper-sheet" aria-label={type === 'cage' ? '籠卡版面預覽' : '繁殖表版面預覽'}>
-    <svg viewBox="0 0 595.3 841.9" role="img" aria-label="依原始Word表格的PDF版面">
-      <image href={`${BASE}templates/${type}.png`} width="595.3" height="841.9" />
-      <g fill="#111" fontFamily="serif">
-        {type === 'cage' && [0, 279.8].map(offset => <g key={`signature-${offset}`} transform={`translate(0 ${offset})`}><rect x="296" y="306" width="211" height="20" fill="white" /><text x="300" y="322" fontSize="12">負責人：</text></g>)}
-        {type === 'cage' ? cageBatches.map((card, slot) => <g key={slot} transform={`translate(0 ${slot * 279.8})`}>
+function CageCardPreview({ card, slot }) {
+  return <svg x={slot.x} y={slot.top} width={slot.width} height={slot.height}
+    viewBox={`${CAGE_CROP.x} ${CAGE_CROP.top} ${CAGE_CROP.width} ${CAGE_CROP.height}`} overflow="hidden">
+    <image href={`${BASE}templates/cage.png`} width="595.3" height="841.9" />
+    <g fill="#111" fontFamily="serif">
+      <rect x="296" y="306" width="211" height="20" fill="white" /><text x="300" y="322" fontSize="12">負責人：</text>
+      {card && <g>
           <text x="249" y="128" fontSize="9">{card.approvalNo.slice(0, 18)}</text>
           <text x="407" y="128" fontSize="9">{card.cageNo.slice(0, 15)}</text>
           <text x="121" y="157" fontSize="7">{card.strain.slice(0, 38)}</text>
@@ -43,7 +43,22 @@ function PaperPreview({ batch, type, cageBatches = [batch] }) {
           <text x="87" y="271" fontSize="9">{card.femaleSource && `母：${card.femaleSource}`}</text>
           <text x="87" y="286" fontSize="9">{card.maleSource && `公：${card.maleSource}`}</text>
           <text x="350" y="321" fontSize="10">{card.responsible}</text>
-        </g>) : <>
+      </g>}
+    </g>
+  </svg>;
+}
+
+function PaperPreview({ batch, type, cageBatches = [batch] }) {
+  if (type === 'cage') return <div className="paper-sheet" aria-label="籠卡版面預覽">
+    <svg viewBox={`0 0 ${CAGE_SHEET.width} ${CAGE_SHEET.height}`} role="img" aria-label="A4橫向四張籠卡版面">
+      {cageSlots().map((slot, index) => <CageCardPreview key={index} card={cageBatches[index]} slot={slot} />)}
+    </svg>
+  </div>;
+  const records = recordsFor(batch);
+  return <div className="paper-sheet" aria-label="繁殖表版面預覽">
+    <svg viewBox="0 0 595.3 841.9" role="img" aria-label="依原始Word表格的PDF版面">
+      <image href={`${BASE}templates/breeding.png`} width="595.3" height="841.9" />
+      <g fill="#111" fontFamily="serif">
           <text x="258" y="106" fontSize="10">{batch.origin}</text>
           <text x="449" y="106" fontSize="9">{batch.planNo.slice(0, 12)}</text>
           <text x="134" y="132" fontSize="9">{batch.maleSource}</text>
@@ -54,8 +69,7 @@ function PaperPreview({ batch, type, cageBatches = [batch] }) {
             <text x="158" y="279" fontSize="9">{record.food}</text>
             <text x="254" y="279" fontSize="9">{record.death !== '' ? `${record.death}隻` : ''}</text>
           </g>)}
-        </>}
-        {type === 'breeding' && batch.demo && <g><rect x="199" y="61" width="199" height="26" fill="white" /><text x="297.6" y="79" textAnchor="middle" fontSize="14">動物繁殖紀錄表（示範）</text></g>}
+        {batch.demo && <g><rect x="199" y="61" width="199" height="26" fill="white" /><text x="297.6" y="79" textAnchor="middle" fontSize="14">動物繁殖紀錄表（示範）</text></g>}
       </g>
     </svg>
   </div>;
@@ -84,8 +98,8 @@ function App() {
   const generation = useRef(0);
   const active = batches.find(b => b.id === activeId) || batches[0];
   const visibleType = output === 'both' ? previewType : output;
-  const cagePageStart = Math.floor(batches.findIndex(b => b.id === active.id) / 2) * 2;
-  const previewCageBatches = scope === 'all' ? batches.slice(cagePageStart, cagePageStart + 2) : [active];
+  const cagePageStart = Math.floor(batches.findIndex(b => b.id === active.id) / CAGE_SHEET.cardsPerPage) * CAGE_SHEET.cardsPerPage;
+  const previewCageBatches = scope === 'all' ? batches.slice(cagePageStart, cagePageStart + CAGE_SHEET.cardsPerPage) : [active];
   const activeReadings = ocrReadings[active.id] ? { ...ocrReadings[active.id], candidates: rankReadings(ocrReadings[active.id].candidates, active.labelMode, active.parentOrder) } : null;
   const notify = (text, error = false) => setToast({ text, error });
 
@@ -232,7 +246,7 @@ function App() {
           </>}
 
           {step === 2 && <>
-            <section className="panel"><div className="panel-heading"><h3>要製作哪一份表單？</h3><span className="optional-tag">可一起輸出</span></div><div className="output-choices" role="radiogroup" aria-label="輸出表單種類">{[['cage', '籠(架)卡', 'A4兩缸一頁・空位保留表格', CreditCard], ['breeding', '繁殖紀錄表', '出生起30天・第30天上架', FileText], ['both', '兩種都要', '合併為一份PDF', Layers]].map(([value, title, description, Icon]) => <button key={value} role="radio" aria-checked={output === value} className={`output-choice ${output === value ? 'chosen' : ''}`} onClick={() => chooseOutput(value)}><Icon size={21} /><strong>{title}</strong><small>{description}</small>{output === value && <CheckCircle2 size={17} className="choice-check" />}</button>)}</div></section>
+            <section className="panel"><div className="panel-heading"><h3>要製作哪一份表單？</h3><span className="optional-tag">可一起輸出</span></div><div className="output-choices" role="radiogroup" aria-label="輸出表單種類">{[['cage', '籠(架)卡', 'A4橫向四缸一頁・空位保留表格', CreditCard], ['breeding', '繁殖紀錄表', '出生起30天・第30天上架', FileText], ['both', '兩種都要', '合併為一份PDF', Layers]].map(([value, title, description, Icon]) => <button key={value} role="radio" aria-checked={output === value} className={`output-choice ${output === value ? 'chosen' : ''}`} onClick={() => chooseOutput(value)}><Icon size={21} /><strong>{title}</strong><small>{description}</small>{output === value && <CheckCircle2 size={17} className="choice-check" />}</button>)}</div></section>
             <section className="panel"><div className="panel-heading"><h3>魚群基本資料</h3><span className="optional-tag">未填欄位留白</span></div><div className="form-grid">
               {FieldFor('name', '魚缸／批次名稱', { placeholder: '用來辨識魚群與命名檔案' })}
               {FieldFor('strain', '品系', { placeholder: '例如 OXT:Gal4;UAS:TeNT-GFP' })}
@@ -251,10 +265,10 @@ function App() {
             <div className="step-footer"><button className="text-button" onClick={() => setStep(1)}>回到照片</button><button className="button primary" disabled={pdfBusy} onClick={buildPdf}>{pdfBusy ? <LoaderCircle className="spin" size={17} /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div>
           </>}
 
-          {step === 3 && <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">準備列印</span><h3 className="large">{outputLabel}</h3></div><span className="optional-tag">A4・原版範本</span></div><p className="section-note">先確認PDF中的資料與分頁，再下載或開啟列印。</p><div className="export-scope"><label htmlFor="export-scope">輸出範圍</label><select id="export-scope" value={scope} onChange={e => setScope(e.target.value)}><option value="current">目前這缸：{active.name}</option><option value="all">全部{batches.length}缸，合併輸出</option></select></div>{!pdfUrl ? <div className="export-empty"><FileText size={48} strokeWidth={1.1} /><h3>表單資料準備好了</h3><p>按下產生預覽，檢查實際PDF版面。</p><button className="button primary" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div> : <><div className="export-buttons"><button className="button primary" onClick={() => DownloadFile(pdfBytes, filename(), 'application/pdf')}><Download size={17} />下載PDF</button><button className="button secondary" onClick={() => window.open(pdfUrl, '_blank', 'noopener,noreferrer')}><Printer size={17} />開啟列印版</button><button className="text-button" onClick={buildPdf} disabled={pdfBusy}><RotateCw size={15} />更新預覽</button></div><iframe title="PDF列印預覽" className="pdf-frame" src={pdfUrl} /></>}<div className="step-footer"><button className="text-button" onClick={() => setStep(2)}>回到資料編輯</button><span>匯出PDF不包含照片。</span></div></section>}
+          {step === 3 && <section className="panel export-panel"><div className="panel-heading"><div><span className="section-kicker">準備列印</span><h3 className="large">{outputLabel}</h3></div><span className="optional-tag">A4・原版範本</span></div><p className="section-note">先確認PDF中的資料與分頁，再下載或開啟列印。列印時選「實際大小／100%」。</p><div className="export-scope"><label htmlFor="export-scope">輸出範圍</label><select id="export-scope" value={scope} onChange={e => setScope(e.target.value)}><option value="current">目前這缸：{active.name}</option><option value="all">全部{batches.length}缸，合併輸出</option></select></div>{!pdfUrl ? <div className="export-empty"><FileText size={48} strokeWidth={1.1} /><h3>表單資料準備好了</h3><p>按下產生預覽，檢查實際PDF版面。</p><button className="button primary" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}{pdfBusy ? '產生PDF中…' : '產生PDF預覽'}</button></div> : <><div className="export-buttons"><button className="button primary" onClick={() => DownloadFile(pdfBytes, filename(), 'application/pdf')}><Download size={17} />下載PDF</button><button className="button secondary" onClick={() => window.open(pdfUrl, '_blank', 'noopener,noreferrer')}><Printer size={17} />開啟列印版</button><button className="text-button" onClick={buildPdf} disabled={pdfBusy}><RotateCw size={15} />更新預覽</button></div><iframe title="PDF列印預覽" className="pdf-frame" src={pdfUrl} /></>}<div className="step-footer"><button className="text-button" onClick={() => setStep(2)}>回到資料編輯</button><span>匯出PDF不包含照片。</span></div></section>}
         </section>
 
-        <aside className="preview-column"><div className="preview-sticky"><div className="preview-heading"><span>版面速覽</span><span className="live-label"><span />即時資料</span></div><div className="preview-tabs"><button className={visibleType === 'cage' ? 'active' : ''} onClick={() => { setPreviewType('cage'); if (output === 'breeding') chooseOutput('cage'); }}>籠(架)卡</button><button className={visibleType === 'breeding' ? 'active' : ''} onClick={() => { setPreviewType('breeding'); if (output === 'cage') chooseOutput('breeding'); }}>繁殖紀錄表</button></div><PaperPreview batch={active} type={visibleType} cageBatches={previewCageBatches} /><div className="preview-caption"><span>A4・直式</span><span>{visibleType === 'cage' ? '兩缸一頁・空位保留表格' : '第一頁速覽・完整PDF共2頁'}</span></div><div className="preview-note"><CheckCircle2 size={16} /><span>保留原表的欄位、框線與合併儲存格，補充欄位皆可留白。</span></div>{step !== 3 && <button className="button secondary full" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}查看完整PDF</button>}</div></aside>
+        <aside className="preview-column"><div className="preview-sticky"><div className="preview-heading"><span>版面速覽</span><span className="live-label"><span />即時資料</span></div><div className="preview-tabs"><button className={visibleType === 'cage' ? 'active' : ''} onClick={() => { setPreviewType('cage'); if (output === 'breeding') chooseOutput('cage'); }}>籠(架)卡</button><button className={visibleType === 'breeding' ? 'active' : ''} onClick={() => { setPreviewType('breeding'); if (output === 'cage') chooseOutput('breeding'); }}>繁殖紀錄表</button></div><PaperPreview batch={active} type={visibleType} cageBatches={previewCageBatches} /><div className="preview-caption"><span>{visibleType === 'cage' ? 'A4・橫式' : 'A4・直式'}</span><span>{visibleType === 'cage' ? '四缸一頁・空位保留表格' : '第一頁速覽・完整PDF共2頁'}</span></div><div className="preview-note"><CheckCircle2 size={16} /><span>保留原表的欄位、框線與合併儲存格，補充欄位皆可留白。</span></div>{step !== 3 && <button className="button secondary full" onClick={buildPdf} disabled={pdfBusy}>{pdfBusy ? <LoaderCircle size={17} className="spin" /> : <FileText size={17} />}查看完整PDF</button>}</div></aside>
       </div>
       <footer className="workspace-footer"><span><Fish size={15} />FishCard 魚卡</span><span>照片不會上傳至GitHub或辨識伺服器，文字草稿保留在此瀏覽器。</span><a href="https://github.com/cherry921120-cloud/one" target="_blank" rel="noreferrer">GitHub 原始碼</a></footer>
     </main>

@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { displayDate, moveDate, recordsFor, validateBatches, validDate } from './model.js';
+import { CAGE_SHEET, CAGE_CROP, CAGE_TEMPLATE_OFFSET, cageSlots } from './cage-layout.js';
 
 const cached = new Map();
 export async function loadAsset(path) {
@@ -56,7 +57,7 @@ function parentString(source, born) {
 }
 
 function prepareCage(page, font) {
-  for (const offset of [0, 279.8]) {
+  for (const offset of [0, CAGE_TEMPLATE_OFFSET]) {
     // Move only the existing label inside the merged cell; keep every grid line.
     mask(page, 296, 306 + offset, 211, 20);
     textBox(page, font, '負責人：', 300, 310 + offset, 49, 18, 12);
@@ -112,19 +113,43 @@ function drawBreeding(pages, font, b) {
   }
 }
 
+async function packCageSheets(source, cagePageCount) {
+  // Flush shared fonts before embedding the filled original cards as vector forms.
+  await source.flush();
+  const result = await PDFDocument.create(), cards = [], boxes = [];
+  for (let index = 0; index < cagePageCount * 2; index++) {
+    const page = source.getPage(Math.floor(index / 2));
+    const top = CAGE_CROP.top + (index % 2) * CAGE_TEMPLATE_OFFSET;
+    cards.push(page);
+    boxes.push({ left: CAGE_CROP.x, right: CAGE_CROP.x + CAGE_CROP.width,
+      top: page.getHeight() - top, bottom: page.getHeight() - top - CAGE_CROP.height });
+  }
+  // Embed in one call so all cards share the same copied font resources.
+  const embedded = await result.embedPages(cards, boxes);
+  for (let index = 0; index < embedded.length; index += CAGE_SHEET.cardsPerPage) {
+    const page = result.addPage([CAGE_SHEET.width, CAGE_SHEET.height]);
+    cageSlots().forEach((slot, offset) => page.drawPage(embedded[index + offset], {
+      x: slot.x, y: CAGE_SHEET.height - slot.top - slot.height, width: slot.width, height: slot.height,
+    }));
+  }
+  const breedingIndices = source.getPageIndices().slice(cagePageCount);
+  if (breedingIndices.length) (await result.copyPages(source, breedingIndices)).forEach(page => result.addPage(page));
+  return result;
+}
+
 export async function generatePdf(batches, output = 'cage', loader = loadAsset) {
   validateBatches(batches, output);
   const types = output === 'both' ? ['cage', 'breeding'] : [output];
   const [fontBytes, ...templates] = await Promise.all([loader('fonts/NotoSerifTC.ttf'), ...types.map(t => loader(`templates/${t}.pdf`))]);
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  doc.setTitle('魚群表單'); doc.setProducer('FishCard'); doc.setCreator('FishCard');
-  if (types.includes('breeding') && batches.some(b => b.deathSimulation?.simulated === true)) doc.setSubject('含模擬死亡資料；不代表實際死亡紀錄');
   const templateDocs = await Promise.all(templates.map(bytes => PDFDocument.load(bytes)));
   const jobs = [];
   const templatesByType = Object.fromEntries(types.map((type, index) => [type, templateDocs[index]]));
   if (types.includes('cage')) {
-    for (let i = 0; i < batches.length; i += 2) {
+    // Always prepare four complete forms per output sheet, including unused slots.
+    const slots = Math.ceil(batches.length / CAGE_SHEET.cardsPerPage) * CAGE_SHEET.cardsPerPage;
+    for (let i = 0; i < slots; i += 2) {
       const source = templatesByType.cage;
       const pages = await doc.copyPages(source, source.getPageIndices());
       pages.forEach(p => doc.addPage(p));
@@ -146,11 +171,15 @@ export async function generatePdf(batches, output = 'cage', loader = loadAsset) 
   for (const { batch: b, type, pages, cards } of jobs) {
     if (type === 'cage') {
       prepareCage(pages[0], font);
-      cards.forEach((card, slot) => drawCage(pages[0], font, card, slot * 279.8));
+      cards.forEach((card, slot) => drawCage(pages[0], font, card, slot * CAGE_TEMPLATE_OFFSET));
     } else {
       drawBreeding(pages, font, b);
       if (b.demo) markDemoBreedingTitle(pages, font);
     }
   }
-  return doc.save();
+  const cagePageCount = 2 * Math.ceil(batches.length / CAGE_SHEET.cardsPerPage);
+  const result = types.includes('cage') ? await packCageSheets(doc, cagePageCount) : doc;
+  result.setTitle('魚群表單'); result.setProducer('FishCard'); result.setCreator('FishCard');
+  if (types.includes('breeding') && batches.some(b => b.deathSimulation?.simulated === true)) result.setSubject('含模擬死亡資料；不代表實際死亡紀錄');
+  return result.save();
 }
