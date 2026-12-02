@@ -58,9 +58,10 @@ function parentString(source, born) {
 
 function prepareCage(page, font) {
   for (const offset of [0, CAGE_TEMPLATE_OFFSET]) {
-    // Move only the existing label inside the merged cell; keep every grid line.
-    mask(page, 296, 306 + offset, 211, 20);
-    textBox(page, font, '負責人：', 300, 310 + offset, 49, 18, 12);
+    // Reserve two lines inside the existing frame, with room to sign on the right.
+    mask(page, 296, 290 + offset, 211, 36);
+    textBox(page, font, '負責人：', 300, 292 + offset, 49, 18, 12);
+    textBox(page, font, '聯絡電話：33662505', 300, 310 + offset, 206, 18, 12);
   }
 }
 
@@ -79,8 +80,8 @@ function drawCage(page, font, b, offset = 0) {
     t(b.investigator, 419, 212, 87, 18, 10);
     const notes = [b.femaleSource || b.femaleBirth ? `母：${parentString(b.femaleSource, b.femaleBirth)}` : '',
       b.maleSource || b.maleBirth ? `公：${parentString(b.maleSource, b.maleBirth)}` : '', b.special].filter(Boolean).join('\n');
-    t(notes, 86, 256, 419, 48, 9.5);
-    t(b.responsible, 350, 310, 156, 16, 10);
+    t(notes, 86, 256, 419, 32, 9.5);
+    t(b.responsible, 350, 292, 156, 16, 10);
     if (b.demo) t('示範資料', 73, 82, 32, 11, 7.5);
 }
 

@@ -28,7 +28,8 @@ function CageCardPreview({ card, slot }) {
     viewBox={`${CAGE_CROP.x} ${CAGE_CROP.top} ${CAGE_CROP.width} ${CAGE_CROP.height}`} overflow="hidden">
     <image href={`${BASE}templates/cage.png`} width="595.3" height="841.9" />
     <g fill="#111" fontFamily="serif">
-      <rect x="296" y="306" width="211" height="20" fill="white" /><text x="300" y="322" fontSize="12">負責人：</text>
+      <rect x="296" y="290" width="211" height="36" fill="white" /><text x="300" y="304" fontSize="12">負責人：</text>
+      <text x="300" y="322" fontSize="12">聯絡電話：33662505</text>
       {card && <g>
           <text x="249" y="128" fontSize="9">{card.approvalNo.slice(0, 18)}</text>
           <text x="407" y="128" fontSize="9">{card.cageNo.slice(0, 15)}</text>
@@ -42,7 +43,7 @@ function CageCardPreview({ card, slot }) {
           <text x="419" y="224" fontSize="9">{card.investigator.slice(0, 8)}</text>
           <text x="87" y="271" fontSize="9">{card.femaleSource && `母：${card.femaleSource}`}</text>
           <text x="87" y="286" fontSize="9">{card.maleSource && `公：${card.maleSource}`}</text>
-          <text x="350" y="321" fontSize="10">{card.responsible}</text>
+          <text x="350" y="303" fontSize="10">{card.responsible}</text>
       </g>}
     </g>
   </svg>;
