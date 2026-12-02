@@ -22,7 +22,7 @@ test('以真實原範本匯出完整中文PDF，兩種表格合併三頁', async
   await writeFile(new URL('../test-output/complete.pdf', import.meta.url), bytes);
 });
 
-test('含模擬死亡數的繁殖PDF保留模擬資料註記，籠卡單獨匯出不受影響', async () => {
+test('含模擬死亡數的繁殖PDF保留來源中繼資料，籠卡單獨匯出不受影響', async () => {
   const b = { ...newBatch(), birthDate: '2026-01-01', ...simulateDeaths() };
   const bytes = await generatePdf([b], 'both', loader);
   const pdf = await PDFDocument.load(bytes);

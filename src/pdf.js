@@ -83,8 +83,8 @@ function drawCage(page, font, b, offset = 0) {
     if (b.demo) t('示範資料', 73, 82, 32, 11, 7.5);
 }
 
-function markBreedingTitle(pages, font, simulated) {
-  const label = `動物繁殖紀錄表（${simulated ? '模擬' : '示範'}）`;
+function markDemoBreedingTitle(pages, font) {
+  const label = '動物繁殖紀錄表（示範）';
   mask(pages[0], 199, 61, 199, 26);
   textBox(pages[0], font, label, 170, 65, 255, 20, 14, { center: true });
   for (const page of pages.slice(1)) textBox(page, font, label, 170, 25, 255, 18, 10, { center: true });
@@ -149,7 +149,7 @@ export async function generatePdf(batches, output = 'cage', loader = loadAsset) 
       cards.forEach((card, slot) => drawCage(pages[0], font, card, slot * 279.8));
     } else {
       drawBreeding(pages, font, b);
-      if (b.demo || b.deathSimulation?.simulated === true) markBreedingTitle(pages, font, b.deathSimulation?.simulated === true);
+      if (b.demo) markDemoBreedingTitle(pages, font);
     }
   }
   return doc.save();

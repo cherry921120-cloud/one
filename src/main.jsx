@@ -55,7 +55,7 @@ function PaperPreview({ batch, type, cageBatches = [batch] }) {
             <text x="254" y="279" fontSize="9">{record.death !== '' ? `${record.death}隻` : ''}</text>
           </g>)}
         </>}
-        {type === 'breeding' && (batch.demo || batch.deathSimulation?.simulated === true) && <g><rect x="199" y="61" width="199" height="26" fill="white" /><text x="297.6" y="79" textAnchor="middle" fontSize="14">動物繁殖紀錄表（{batch.deathSimulation?.simulated === true ? '模擬' : '示範'}）</text></g>}
+        {type === 'breeding' && batch.demo && <g><rect x="199" y="61" width="199" height="26" fill="white" /><text x="297.6" y="79" textAnchor="middle" fontSize="14">動物繁殖紀錄表（示範）</text></g>}
       </g>
     </svg>
   </div>;
