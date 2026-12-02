@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayDate, foodForDay, recordsFor, newBatch, parseLabel, extractDate, validDate, moveDate, rackDate, validateBatches, readDraft, makeDraft } from '../src/model.js';
+import { dayDate, foodForDay, recordsFor, newBatch, parseLabel, extractDate, validDate, moveDate, rackDate, validateBatches, readDraft, makeDraft, countText } from '../src/model.js';
 
 test('30天以出生當天為第1天，跨月、跨年、閏年使用UTC日期', () => {
   assert.equal(dayDate('2026-10-13', 30), '2026-11-11');
@@ -73,4 +73,23 @@ test('JSON草稿保留明確的0，排除照片、非法欄位與網頁內容', 
   assert.equal(result.batches[0].html, undefined);
   assert.equal(result.output, 'both');
   assert.throws(() => readDraft({ version: 5, batches: [] }), /格式/);
+});
+
+test('單格隻數保留三種類型與0，舊公母草稿轉換時保留數量', () => {
+  assert.equal(countText(newBatch()), '');
+  for (const [countType, label] of Object.entries({ total: '總共', male: '公', female: '母' })) {
+    const batch = { ...newBatch(), countType, count: '0' };
+    const restored = readDraft(makeDraft([batch], 'cage')).batches[0];
+    assert.equal(restored.countType, countType);
+    assert.equal(countText(restored), `${label} 0隻`);
+    assert.doesNotThrow(() => validateBatches([restored], 'cage'));
+    assert.throws(() => validateBatches([{ ...batch, count: '-1' }], 'cage'), /整數/);
+  }
+  const legacy = item => readDraft({ version: 1, output: 'cage', batches: [item] }).batches[0];
+  assert.equal(countText(legacy({ maleCount: '7' })), '公 7隻');
+  assert.equal(countText(legacy({ femaleCount: '0' })), '母 0隻');
+  assert.equal(countText(legacy({ maleCount: '7', femaleCount: '12' })), '總共 19隻');
+  assert.equal(countText(legacy({ maleCount: '', femaleCount: '' })), '');
+  assert.equal(countText(legacy({ countType: 'female', count: '', maleCount: '7' })), '');
+  assert.equal(countText(legacy({ countType: 'unknown', count: '8' })), '總共 8隻');
 });

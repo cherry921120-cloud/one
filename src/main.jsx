@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useId } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Fish, FileText, CreditCard, Upload, ImagePlus, ScanLine, Plus, Trash2, Check, Download, Printer, RotateCw, Crop, Save, FolderOpen, X, Info, CheckCircle2, LoaderCircle, Layers, PencilLine, ShieldCheck, SlidersHorizontal } from 'lucide-react';
-import { newBatch, dayDate, displayDate, moveDate, rackDate, recordsFor, parseLabel, makeDraft, readDraft, STORAGE_KEY } from './model.js';
+import { newBatch, dayDate, displayDate, moveDate, rackDate, recordsFor, parseLabel, makeDraft, readDraft, STORAGE_KEY, COUNT_TYPES, countText } from './model.js';
 import { readPhoto, rotatePhoto } from './ocr.js';
 import BreedingRecords from './BreedingRecords.jsx';
 import OcrReadings from './OcrReadings.jsx';
@@ -18,6 +18,15 @@ function Field({ label, value = '', onChange, type = 'text', hint, wide, ...prop
   const id = useId();
   return <div className={`field ${wide ? 'wide' : ''}`}><label htmlFor={id}>{label}</label><input id={id} type={type} value={value} onChange={event => onChange(event.target.value)} {...props} />{hint && <span className="field-hint">{hint}</span>}</div>;
 }
+function CountField({ batch, onChange }) {
+  const id = useId();
+  return <div className="field wide"><label htmlFor={id}>隻數（選填）</label><div className="count-entry">
+    <select id={id} aria-label="隻數類型" value={batch.countType} onChange={e => onChange({ countType: e.target.value })}>
+      {Object.entries(COUNT_TYPES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+    <input aria-label="隻數" type="number" min="0" max="99999" placeholder="留白" value={batch.count} onChange={e => onChange({ count: e.target.value })} /><span>隻</span>
+  </div></div>;
+}
 function DownloadFile(bytes, filename, type) {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
@@ -28,12 +37,16 @@ function CageCardPreview({ card, slot }) {
     viewBox={`${CAGE_CROP.x} ${CAGE_CROP.top} ${CAGE_CROP.width} ${CAGE_CROP.height}`} overflow="hidden">
     <image href={`${BASE}templates/cage.png`} width="595.3" height="841.9" />
     <g fill="#111" fontFamily="serif">
+      <rect x="220.4" y="136.4" width="148" height="32.5" fill="white" />
+      <path d="M220.4 137.2H368.4 M220.4 168.1H368.4" fill="none" stroke="black" strokeWidth="0.75" />
+      <text x="223" y="155" fontSize="12">隻數：</text>
       <rect x="296" y="290" width="211" height="36" fill="white" /><text x="300" y="304" fontSize="12">負責人：</text>
       <text x="300" y="322" fontSize="12">聯絡電話：33662505</text>
       {card && <g>
           <text x="249" y="128" fontSize="9">{card.approvalNo.slice(0, 18)}</text>
           <text x="407" y="128" fontSize="9">{card.cageNo.slice(0, 15)}</text>
           <text x="121" y="157" fontSize="7">{card.strain.slice(0, 38)}</text>
+          <text x="264" y="156" fontSize="11">{countText(card)}</text>
           <text x="121" y="191" fontSize="10">{card.origin.slice(0, 9)}</text>
           <rect x="407" y="146" width="99" height="15" fill="white" />
           <text x="408" y="157" fontSize="8">{displayDate(moveDate(card))}</text>
@@ -259,7 +272,7 @@ function App() {
             </section>
             <section className="panel"><div className="panel-heading"><h3>親代資料</h3><span className="optional-tag">全部選填</span></div><p className="section-note">親魚出生日期與本批魚出生日期分開記錄。</p><div className="form-grid">{FieldFor('femaleSource', '母魚品系／來源', { placeholder: '母魚標籤的品系' })}{FieldFor('femaleBirth', '母魚出生日期', { type: 'date' })}{FieldFor('maleSource', '公魚品系／來源', { placeholder: '公魚標籤的品系' })}{FieldFor('maleBirth', '公魚出生日期', { type: 'date' })}</div></section>
             <section className="panel"><div className="panel-heading"><h3><SlidersHorizontal size={18} />表單補充資料</h3><span className="optional-tag">全部選填</span></div><p className="section-note">這些欄位會依原範本列印；沒有提供的資訊保持空白。</p><div className="form-grid">
-              {output !== 'breeding' && <>{FieldFor('approvalNo', '動物實驗(課程)核准證書字號')}{FieldFor('cageNo', '籠號')}{FieldFor('purpose', '用途')}{FieldFor('investigator', '主持人')}{FieldFor('responsible', '負責人')}{FieldFor('expectedOutDate', '預計移出日', { type: 'date' })}{FieldFor('maleCount', '公魚隻數', { type: 'number', min: 0, max: 9999, hint: '不分公母時留白。' })}{FieldFor('femaleCount', '母魚隻數', { type: 'number', min: 0, max: 9999, hint: '不分公母時留白。' })}</>}
+              {output !== 'breeding' && <>{FieldFor('approvalNo', '動物實驗(課程)核准證書字號')}{FieldFor('cageNo', '籠號')}{FieldFor('purpose', '用途')}{FieldFor('investigator', '主持人')}{FieldFor('responsible', '負責人')}{FieldFor('expectedOutDate', '預計移出日', { type: 'date' })}<CountField batch={active} onChange={update} /></>}
               {output !== 'cage' && <>{FieldFor('planNo', '計畫編號')}{FieldFor('breeder', '繁殖人員', { hint: '未填時保留原表的空白簽名欄。' })}</>}
             </div>{output !== 'breeding' && <div className="field special-field"><label htmlFor="special-notes">特殊交待事項（選填）</label><textarea id="special-notes" rows="3" value={active.special} onChange={e => change('special')(e.target.value)} placeholder="親代資料會自動列入，也可補充其他事項。" /></div>}</section>
             {output !== 'cage' && <BreedingRecords batch={active} onChange={update} notify={notify} />}

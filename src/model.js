@@ -1,12 +1,13 @@
 export const STORAGE_KEY = 'fishcard-draft-v1';
-export const TEXT_FIELDS = ['name', 'labelText', 'strain', 'birthDate', 'origin', 'species', 'maleSource', 'maleBirth', 'femaleSource', 'femaleBirth', 'approvalNo', 'cageNo', 'purpose', 'investigator', 'responsible', 'expectedOutDate', 'planNo', 'breeder', 'special', 'moveDate', 'rackDate', 'maleCount', 'femaleCount', 'simulationMode', 'simulationStartMin', 'simulationStartMax', 'ocrLanguage', 'parentOrder'];
+export const COUNT_TYPES = { total: '總共', male: '公', female: '母' };
+export const TEXT_FIELDS = ['name', 'labelText', 'strain', 'birthDate', 'origin', 'species', 'maleSource', 'maleBirth', 'femaleSource', 'femaleBirth', 'approvalNo', 'cageNo', 'purpose', 'investigator', 'responsible', 'expectedOutDate', 'planNo', 'breeder', 'special', 'moveDate', 'rackDate', 'countType', 'count', 'simulationMode', 'simulationStartMin', 'simulationStartMax', 'ocrLanguage', 'parentOrder'];
 
 export function newBatch(index = 1) {
   return {
     id: crypto.randomUUID(), name: `第${index}缸`, labelText: '', strain: '', birthDate: '',
     origin: '自行繁殖', species: '斑馬魚', maleSource: '', maleBirth: '', femaleSource: '', femaleBirth: '',
     approvalNo: '', cageNo: '', purpose: '', investigator: '', responsible: '', expectedOutDate: '',
-    planNo: '', breeder: '', special: '', moveDate: '', rackDate: '', maleCount: '', femaleCount: '',
+    planNo: '', breeder: '', special: '', moveDate: '', rackDate: '', countType: 'total', count: '',
     autoMove: true, autoRack: true, labelMode: 'parents', deaths: Array(30).fill(''), demo: false,
     simulationMode: 'perDay', simulationStartMin: '7', simulationStartMax: '9', deathSimulation: null,
     ocrLanguage: 'eng', parentOrder: 'symbols',
@@ -31,6 +32,11 @@ export function dayDate(birthDate, day) {
 export const displayDate = value => validDate(value) ? value.replaceAll('-', '/') : '';
 export const moveDate = batch => batch.autoMove ? dayDate(batch.birthDate, 30) : (batch.moveDate || '');
 export const rackDate = batch => batch.autoRack ? dayDate(batch.birthDate, 30) : (batch.rackDate || '');
+
+export function countText(batch) {
+  const count = String(batch.count ?? '');
+  return /^\d{1,5}$/.test(count) ? `${COUNT_TYPES[batch.countType] || COUNT_TYPES.total} ${count}隻` : '';
+}
 
 export function foodForDay(day) {
   if (!Number.isInteger(day) || day < 1) throw new Error('天數必須從第1天開始');
@@ -103,7 +109,9 @@ export function validateBatches(batches, output) {
     for (const key of ['birthDate', 'maleBirth', 'femaleBirth', 'expectedOutDate', 'moveDate', 'rackDate']) {
       if (b[key] && !validDate(b[key])) throw new Error(`${b.name}：有日期格式不正確，請重新選擇日期。`);
     }
-    for (const n of [...(b.deaths || []), b.maleCount, b.femaleCount]) {
+    if (!Object.hasOwn(COUNT_TYPES, b.countType || 'total')) throw new Error(`${b.name}：隻數類型請選總共、公或母。`);
+    if (b.count !== '' && b.count != null && !/^\d{1,5}$/.test(String(b.count))) throw new Error(`${b.name}：隻數請填0至99999的整數，或留白。`);
+    for (const n of b.deaths || []) {
       if (n !== '' && n != null && !/^\d{1,4}$/.test(String(n))) throw new Error(`${b.name}：隻數請填0至9999的整數，或留白。`);
     }
   }
@@ -178,6 +186,16 @@ export function readDraft(raw) {
     if (!item || typeof item !== 'object') throw new Error('草稿內的魚缸資料不正確。');
     const b = newBatch(i + 1);
     for (const key of TEXT_FIELDS) if (typeof item[key] === 'string') b[key] = item[key].slice(0, key === 'labelText' ? 10000 : key === 'special' ? 1500 : 300);
+    b.countType = Object.hasOwn(COUNT_TYPES, item.countType) ? item.countType : 'total';
+    b.count = /^\d{1,5}$/.test(String(item.count ?? '')) ? String(item.count) : '';
+    if (!Object.hasOwn(item, 'count') && !Object.hasOwn(item, 'countType')) {
+      // Preserve older drafts: one sex retains its label; two supplied counts become a total.
+      const male = /^\d{1,4}$/.test(String(item.maleCount ?? '')) ? Number(item.maleCount) : null;
+      const female = /^\d{1,4}$/.test(String(item.femaleCount ?? '')) ? Number(item.femaleCount) : null;
+      if (male !== null && female !== null) b.count = String(male + female);
+      else if (male !== null) { b.countType = 'male'; b.count = String(male); }
+      else if (female !== null) { b.countType = 'female'; b.count = String(female); }
+    }
     b.autoMove = item.autoMove !== false; b.autoRack = item.autoRack !== false;
     b.labelMode = item.labelMode === 'group' ? 'group' : 'parents'; b.demo = item.demo === true;
     b.ocrLanguage = item.ocrLanguage === 'mixed' ? 'mixed' : 'eng';

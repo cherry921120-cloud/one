@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { displayDate, moveDate, recordsFor, validateBatches, validDate } from './model.js';
+import { displayDate, moveDate, recordsFor, validateBatches, validDate, countText } from './model.js';
 import { CAGE_SHEET, CAGE_CROP, CAGE_TEMPLATE_OFFSET, cageSlots } from './cage-layout.js';
 
 const cached = new Map();
@@ -58,6 +58,13 @@ function parentString(source, born) {
 
 function prepareCage(page, font) {
   for (const offset of [0, CAGE_TEMPLATE_OFFSET]) {
+    // Merge only the old count cells; retain the surrounding row and column borders.
+    mask(page, 220.4, 136.4 + offset, 148, 32.5);
+    for (const top of [137.2, 168.1]) page.drawLine({
+      start: { x: 220.4, y: page.getHeight() - top - offset },
+      end: { x: 368.4, y: page.getHeight() - top - offset }, thickness: .75, color: rgb(0, 0, 0),
+    });
+    textBox(page, font, '隻數：', 223, 143 + offset, 40, 18, 12);
     // Reserve two lines inside the existing frame, with room to sign on the right.
     mask(page, 296, 290 + offset, 211, 36);
     textBox(page, font, '負責人：', 300, 292 + offset, 49, 18, 12);
@@ -70,8 +77,7 @@ function drawCage(page, font, b, offset = 0) {
     t(b.approvalNo, 249, 116, 116, 17, 10);
     t(b.cageNo, 407, 116, 100, 17, 10);
     t(b.strain, 121, 145, 95, 20, 8);
-    t(b.maleCount, 269, 145, 12, 18, 9);
-    t(b.femaleCount, 326, 145, 12, 18, 9);
+    t(countText(b), 264, 145, 100, 18, 11);
     t(b.origin, 121, 179, 95, 18, 11);
     cageDate(page, font, moveDate(b), 407, 147 + offset, 99);
     cageDate(page, font, b.birthDate, 258, 181 + offset, 108);
